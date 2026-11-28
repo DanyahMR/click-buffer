@@ -1,7 +1,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
-#include <Geode/modify/HardStreak.hpp>
 #include <Geode/ui/Notification.hpp>
 
 using namespace geode::prelude;
@@ -38,14 +37,6 @@ class $modify(ProbePlayLayer, PlayLayer) {
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         if (g_sim) { g_died = true; return; }
         PlayLayer::destroyPlayer(player, object);
-    }
-};
-
-// Durante la simulacion no se dibuja la estela del wave
-class $modify(ProbeHardStreak, HardStreak) {
-    void addPoint(cocos2d::CCPoint point) {
-        if (g_sim) return;
-        HardStreak::addPoint(point);
     }
 };
 

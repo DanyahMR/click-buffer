@@ -1,12 +1,12 @@
 {
-	"geode": "5.11.2",
+	"geode": "6.0.0",
 	"gd": {
-		"win": "2.2081",
-		"android": "2.2081"
+		"win": "2.2091",
+		"android": "2.2091"
 	},
 	"id": "akoroy.click-buffer",
 	"name": "Click Buffer",
-	"version": "v1.0.0",
+	"version": "v1.0.1",
 	"developer": "akoroy",
 	"description": "Guarda los clicks tempranos unos frames y los aplica cuando el salto u orbe se vuelve posible.",
 	"settings": {
@@ -17,8 +17,8 @@
 		},
 		"buffer-frames": {
 			"type": "int",
-			"name": "Frames de corrección",
-			"description": "Cuántos frames antes del momento correcto puedes hacer click y que igual cuente.",
+			"name": "Frames de correccion",
+			"description": "Cuantos frames antes del momento correcto puedes hacer click y que igual cuente.",
 			"default": 3,
 			"min": 1,
 			"max": 10,
@@ -26,8 +26,8 @@
 		},
 		"only-practice": {
 			"type": "bool",
-			"name": "Solo en modo práctica",
-			"description": "Si está activo, el buffer no funciona en modo normal.",
+			"name": "Solo en modo practica",
+			"description": "Si esta activo, el buffer no funciona en modo normal.",
 			"default": false
 		}
 	}

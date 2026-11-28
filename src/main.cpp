@@ -1,5 +1,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/PlayLayer.hpp>
+#include <Geode/ui/Notification.hpp>
 
 using namespace geode::prelude;
 
@@ -9,6 +11,9 @@ namespace {
         bool held = false;
         bool synthRelease = false;
     };
+
+    bool g_sim = false;
+    bool g_died = false;
 
     bool settingEnabled() { return Mod::get()->getSettingValue<bool>("enabled"); }
     int settingFrames() { return static_cast<int>(Mod::get()->getSettingValue<int64_t>("buffer-frames")); }
@@ -27,6 +32,14 @@ namespace {
     }
 }
 
+// Durante la simulacion la muerte solo se anota, no mata de verdad
+class $modify(ProbePlayLayer, PlayLayer) {
+    void destroyPlayer(PlayerObject* player, GameObject* object) {
+        if (g_sim) { g_died = true; return; }
+        PlayLayer::destroyPlayer(player, object);
+    }
+};
+
 class $modify(ClickBufferLayer, GJBaseGameLayer) {
     struct Fields {
         BufferState p1;
@@ -43,11 +56,38 @@ class $modify(ClickBufferLayer, GJBaseGameLayer) {
     BufferState& stateFor(bool isP1) { return isP1 ? m_fields->p1 : m_fields->p2; }
     PlayerObject* playerFor(bool isP1) { return isP1 ? m_player1 : m_player2; }
 
+    // true si, haciendo click tras `delay` ticks, sigues vivo `horizon` ticks despues
+    bool survives(PlayLayer* pl, int delay, int horizon) {
+        auto cp = pl->createCheckpoint();
+        g_sim = true;
+        g_died = false;
+        m_fields->injecting = true;
+        for (int t = 0; t < horizon && !g_died; t++) {
+            if (t == delay) GJBaseGameLayer::handleButton(true, 1, true);
+            this->processCommands(1.f / 240.f, false, true);
+        }
+        GJBaseGameLayer::handleButton(false, 1, true);
+        m_fields->injecting = false;
+        g_sim = false;
+        pl->loadFromCheckpoint(cp);
+        return !g_died;
+    }
+
+    void probeClick() {
+        auto pl = typeinfo_cast<PlayLayer*>(this);
+        if (!pl || !m_isPracticeMode) return;
+        std::string r;
+        for (int d = 0; d <= 5; d++) r += survives(pl, d, 60) ? 'o' : 'x';
+        Notification::create("ticks 0-5: " + r, NotificationIcon::None, 1.5f)->show();
+    }
+
     void handleButton(bool down, int button, bool isPlayer1) {
         if (m_fields->injecting || button != 1) {
             GJBaseGameLayer::handleButton(down, button, isPlayer1);
             return;
         }
+        if (down && isPlayer1 && !g_sim) probeClick();
+
         auto& s = stateFor(isPlayer1);
         auto player = playerFor(isPlayer1);
         bool early = down && bufferAllowed() && player && !player->m_isDead

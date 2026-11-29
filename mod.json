@@ -6,9 +6,9 @@
 	},
 	"id": "akoroy.click-buffer",
 	"name": "Click Buffer",
-	"version": "v1.0.1",
+	"version": "v1.1.0",
 	"developer": "akoroy",
-	"description": "Guarda los clicks tempranos unos frames y los aplica cuando el salto u orbe se vuelve posible.",
+	"description": "Corrige clicks tempranos simulando el futuro y reteniendo el click hasta el momento en que sobrevives.",
 	"settings": {
 		"enabled": {
 			"type": "bool",
@@ -19,16 +19,22 @@
 			"type": "int",
 			"name": "Frames de correccion",
 			"description": "Cuantos frames antes del momento correcto puedes hacer click y que igual cuente.",
-			"default": 3,
+			"default": 6,
 			"min": 1,
-			"max": 10,
+			"max": 30,
 			"control": { "slider": true, "arrows": true }
 		},
 		"only-practice": {
 			"type": "bool",
 			"name": "Solo en modo practica",
-			"description": "Si esta activo, el buffer no funciona en modo normal.",
+			"description": "Si esta activo, el mod no corrige en modo normal.",
 			"default": false
+		},
+		"debug-notifications": {
+			"type": "bool",
+			"name": "Avisos de prueba",
+			"description": "Muestra un aviso en cada click que el mod revisa.",
+			"default": true
 		}
 	}
 }

@@ -82,11 +82,24 @@ class $modify(ClickBufferLayer, GJBaseGameLayer) {
         return !g_died;
     }
 
+    bool queueHasPush() {
+        for (auto& c : m_queuedButtons) {
+            if (c.m_isPush) return true;
+        }
+        return false;
+    }
+
     void probeClick() {
         auto pl = typeinfo_cast<PlayLayer*>(this);
         if (!pl || !m_isPracticeMode) return;
-        std::string r;
-        for (int d = 0; d <= 5; d++) r += survives(pl, d, 60) ? 'o' : 'x';
+
+        // Si el click normal te salva, no hay nada mas que probar
+        if (survives(pl, 0, 30)) {
+            Notification::create("click ahora: ok", NotificationIcon::None, 0.6f)->show();
+            return;
+        }
+        std::string r = "x";
+        for (int d = 1; d <= 5; d++) r += survives(pl, d, 30) ? 'o' : 'x';
         Notification::create("ticks 0-5: " + r, NotificationIcon::None, 1.5f)->show();
     }
 
@@ -114,8 +127,8 @@ class $modify(ClickBufferLayer, GJBaseGameLayer) {
     }
 
     void update(float dt) {
-        // Hay un toque en cola que el juego aun no procesa: probar ahora, fuera del bucle de fisica
-        if (!g_sim && !m_queuedButtons.empty()) probeClick();
+        // Hay un click en cola que el juego aun no procesa: probar ahora, fuera del bucle de fisica
+        if (!g_sim && queueHasPush()) probeClick();
 
         GJBaseGameLayer::update(dt);
         tickBuffer(true);

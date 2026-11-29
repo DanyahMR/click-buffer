@@ -75,6 +75,19 @@ namespace {
             Notification::create(text, NotificationIcon::None, seconds)->show();
         }
     }
+
+    bool touchingOrb(PlayerObject* p) {
+        return p->m_touchingRings && p->m_touchingRings->count() > 0;
+    }
+    bool isGroundMode(PlayerObject* p) {
+        return !p->m_isShip && !p->m_isBird && !p->m_isDart && !p->m_isSwing;
+    }
+    // ¿Un click en este instante tendria algun efecto?
+    bool clickWouldAct(PlayerObject* p) {
+        if (touchingOrb(p)) return true;
+        if (isGroundMode(p)) return p->m_isOnGround;
+        return true;
+    }
 }
 
 class $modify(BufferPlayLayer, PlayLayer) {
@@ -100,11 +113,15 @@ class $modify(BufferPlayerObject, PlayerObject) {
     }
 };
 
-// Durante la simulacion no se dibuja la estela del wave
+// Durante la simulacion la estela del wave no se toca
 class $modify(BufferHardStreak, HardStreak) {
     void addPoint(cocos2d::CCPoint point) {
         if (g_sim) return;
         HardStreak::addPoint(point);
+    }
+    void updateStroke(float dt) {
+        if (g_sim) return;
+        HardStreak::updateStroke(dt);
     }
 };
 
@@ -142,12 +159,15 @@ class $modify(BufferLayer, GJBaseGameLayer) {
             }
         };
 
-        auto sim = [&](int delay) {
+        // 1 = sobrevives, 0 = mueres, -1 = se acabo el tiempo
+        auto sim = [&](int delay) -> int {
             auto pend = g_events;          // incluye las entradas que ya estaban retenidas
             long long simClock = g_clock;
+            bool aborted = false;
             g_sim = true;
             g_died = false;
             for (int t = 0; t < delay + horizon && !g_died; t++) {
+                if ((t & 3) == 3 && elapsed() > budget) { aborted = true; break; }
                 simClock++;
                 while (!pend.empty() && pend.front().due <= simClock) {
                     auto e = pend.front();
@@ -162,25 +182,30 @@ class $modify(BufferLayer, GJBaseGameLayer) {
             g_restoring = true;
             pl->loadFromCheckpoint(cp);
             g_restoring = false;
-            return !g_died;
+            if (aborted) return -1;
+            return g_died ? 0 : 1;
         };
 
-        if (sim(base)) return done(base);
+        int first = sim(base);
+        if (first == 1) return done(base);
+        if (first == -1) return done(-1);
 
         int maxTicks = base + g_cfg.frames * g_ticksPerFrame;
         int step = wave ? 1 : 2;           // busqueda gruesa; luego se afina
         for (int d = base + step; d <= maxTicks; d += step) {
             if (elapsed() > budget) return done(-1);
-            if (!sim(d)) continue;
+            int r = sim(d);
+            if (r == -1) return done(-1);
+            if (r == 0) continue;
 
             // El primer tick seguro puede ser el anterior
             int e = d;
-            if (step > 1 && d - 1 > base && elapsed() <= budget && sim(d - 1)) e = d - 1;
+            if (step > 1 && d - 1 > base && elapsed() <= budget && sim(d - 1) == 1) e = d - 1;
 
             // Margen de un tick: si el siguiente tambien sobrevive, usarlo
             int m = e + 1;
             bool ok = (m == d) ? true
-                : (m <= maxTicks && elapsed() <= budget && sim(m));
+                : (m <= maxTicks && elapsed() <= budget && sim(m) == 1);
             return done(ok ? m : e);
         }
         return done(-2);
@@ -203,10 +228,13 @@ class $modify(BufferLayer, GJBaseGameLayer) {
             bool push = cmd.m_isPush;
             bool p2 = cmd.m_isPlayer2;
             long long next = g_clock + 1;
+            int base = static_cast<int>(std::max<long long>(0, g_lastDue - next));
 
             bool doProbe = !p2 && (push || (releaseMatters && i == 0 && g_events.empty()));
+            // Un click que no hace nada ahora mismo no se simula
+            if (doProbe && push && !clickWouldAct(m_player1)) doProbe = false;
+
             if (doProbe) {
-                int base = static_cast<int>(std::max<long long>(0, g_lastDue - next));
                 int d = probe(pl, base, push);
                 if (g_cfg.debug) {
                     std::string what = push ? "click" : "release";
@@ -216,6 +244,8 @@ class $modify(BufferLayer, GJBaseGameLayer) {
                     else note(std::string(d == -1 ? "sin tiempo" : "sin salida") + ms);
                 }
                 g_curDelay = d >= 0 ? d : base;
+            } else if (!p2 && push) {
+                g_curDelay = base;   // click sin simular: no hereda retrasos viejos
             }
 
             long long due = std::max(g_clock + 1 + static_cast<long long>(g_curDelay), g_lastDue);

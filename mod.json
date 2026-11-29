@@ -6,9 +6,9 @@
 	},
 	"id": "akoroy.click-buffer",
 	"name": "Click Buffer",
-	"version": "v1.1.1",
+	"version": "v1.2.0",
 	"developer": "akoroy",
-	"description": "Corrige clicks tempranos simulando el futuro y reteniendo el click hasta el momento en que sobrevives.",
+	"description": "Corrige clicks y soltadas tempranas simulando el futuro y reteniendo la entrada hasta el momento en que sobrevives.",
 	"settings": {
 		"enabled": {
 			"type": "bool",
@@ -18,7 +18,7 @@
 		"buffer-frames": {
 			"type": "int",
 			"name": "Frames de correccion",
-			"description": "Cuantos frames antes del momento correcto puedes hacer click y que igual cuente.",
+			"description": "Cuantos frames antes del momento correcto puedes hacer click o soltar y que igual cuente.",
 			"default": 6,
 			"min": 1,
 			"max": 30,
@@ -39,10 +39,16 @@
 			"description": "Si esta activo, el mod no corrige en modo normal.",
 			"default": false
 		},
+		"sim-direct": {
+			"type": "bool",
+			"name": "Simular sin contar clicks",
+			"description": "Evita que el contador de CPS cuente las simulaciones. Si la correccion se rompe, desactivalo.",
+			"default": true
+		},
 		"debug-notifications": {
 			"type": "bool",
 			"name": "Avisos de prueba",
-			"description": "Muestra un aviso en cada click que el mod revisa.",
+			"description": "Muestra un aviso en cada entrada que el mod revisa.",
 			"default": true
 		}
 	}

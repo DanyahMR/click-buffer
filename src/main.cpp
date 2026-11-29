@@ -1,6 +1,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/HardStreak.hpp>
 #include <Geode/ui/Notification.hpp>
 #include <algorithm>
@@ -11,32 +12,42 @@
 using namespace geode::prelude;
 
 namespace {
-    struct DelayedEvent { int ticks; bool down; bool p2; };
+    struct DelayedEvent { long long due; bool down; bool p2; };
 
-    bool g_sim = false;       // simulando: no tocar el estado real
-    bool g_died = false;      // la simulacion detecto una muerte
-    int g_delay = 0;          // retraso activo en ticks (0 = ninguno)
-    bool g_userDown = false;  // el jugador mantiene el boton
-    size_t g_seen = 0;        // toques de la cola que ya revise
-    int g_ticksPerFrame = 4;  // se ajusta con los FPS reales
+    bool g_sim = false;           // simulando: no tocar el estado real
+    bool g_restoring = false;     // restaurando el checkpoint tras simular
+    bool g_died = false;          // la simulacion detecto una muerte
+    long long g_clock = 0;        // ticks reales transcurridos
+    long long g_lastDue = 0;      // cuando vence el ultimo evento retenido
+    int g_curDelay = 0;           // retraso del click actual (su soltada lo hereda)
+    size_t g_seen = 0;            // toques de la cola que ya revise
+    int g_ticksPerFrame = 4;      // se ajusta con los FPS reales
+    double g_lastMs = 0.0;
     std::deque<DelayedEvent> g_events;
 
     void resetState() {
         g_sim = false;
+        g_restoring = false;
         g_died = false;
-        g_delay = 0;
-        g_userDown = false;
+        g_lastDue = 0;
+        g_curDelay = 0;
         g_seen = 0;
         g_events.clear();
     }
 
-    bool settingEnabled() { return Mod::get()->getSettingValue<bool>("enabled"); }
-    int settingFrames() { return static_cast<int>(Mod::get()->getSettingValue<int64_t>("buffer-frames")); }
-    bool settingOnlyPractice() { return Mod::get()->getSettingValue<bool>("only-practice"); }
-    bool settingDebug() { return Mod::get()->getSettingValue<bool>("debug-notifications"); }
+    bool settingBool(char const* key, bool def) {
+        auto m = Mod::get();
+        return m->hasSetting(key) ? m->getSettingValue<bool>(key) : def;
+    }
+    int settingInt(char const* key, int def) {
+        auto m = Mod::get();
+        return m->hasSetting(key) ? static_cast<int>(m->getSettingValue<int64_t>(key)) : def;
+    }
 
     void note(std::string const& text, float seconds = 0.8f) {
-        if (settingDebug()) Notification::create(text, NotificationIcon::None, seconds)->show();
+        if (settingBool("debug-notifications", false)) {
+            Notification::create(text, NotificationIcon::None, seconds)->show();
+        }
     }
 }
 
@@ -44,14 +55,21 @@ class $modify(BufferPlayLayer, PlayLayer) {
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         if (g_sim) { g_died = true; return; }   // en simulacion solo se anota
         g_events.clear();
-        g_delay = 0;
-        g_userDown = false;
+        g_curDelay = 0;
         PlayLayer::destroyPlayer(player, object);
     }
 
     void resetLevel() {
         resetState();
         PlayLayer::resetLevel();
+    }
+};
+
+// Al restaurar el checkpoint no se reinicia la estela
+class $modify(BufferPlayerObject, PlayerObject) {
+    void resetStreak() {
+        if (g_restoring) return;
+        PlayerObject::resetStreak();
     }
 };
 
@@ -65,53 +83,64 @@ class $modify(BufferHardStreak, HardStreak) {
 
 class $modify(BufferLayer, GJBaseGameLayer) {
     bool allowed() {
-        if (!settingEnabled() || m_isEditor || m_isPlatformer) return false;
-        if (settingOnlyPractice() && !m_isPracticeMode) return false;
+        if (!settingBool("enabled", true) || m_isEditor || m_isPlatformer) return false;
+        if (settingBool("only-practice", false) && !m_isPracticeMode) return false;
         return typeinfo_cast<PlayLayer*>(this) != nullptr;
     }
 
-    // Devuelve: >0 = retrasar ese numero de ticks, 0 = el click normal te salva,
-    // -1 = se acabo el tiempo, -2 = ningun retraso te salva
-    int probe(PlayLayer* pl) {
+    // Devuelve el retraso (en ticks, >= base) con el que sobrevives,
+    // -1 si se acabo el tiempo, -2 si ningun retraso de la ventana te salva
+    int probe(PlayLayer* pl, int base) {
         auto start = std::chrono::steady_clock::now();
-        auto overBudget = [&]() {
+        auto elapsed = [&]() {
             return std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - start).count() > 8.0;
+                std::chrono::steady_clock::now() - start).count();
         };
+        auto done = [&](int r) { g_lastMs = elapsed(); return r; };
+        double budget = settingInt("max-ms", 8);
 
         int horizon = m_player1->m_isDart ? 12 : 30;
         auto cp = pl->createCheckpoint();
 
         auto sim = [&](int delay) {
+            auto pend = g_events;          // incluye los clicks que ya estaban retenidos
+            long long simClock = g_clock;
             g_sim = true;
             g_died = false;
             for (int t = 0; t < delay + horizon && !g_died; t++) {
+                simClock++;
+                while (!pend.empty() && pend.front().due <= simClock) {
+                    auto e = pend.front();
+                    pend.pop_front();
+                    GJBaseGameLayer::handleButton(e.down, 1, !e.p2);
+                }
                 if (t == delay) GJBaseGameLayer::handleButton(true, 1, true);
                 GJBaseGameLayer::processCommands(1.f / 240.f, false, true);
             }
             GJBaseGameLayer::handleButton(false, 1, true);
             g_sim = false;
+            g_restoring = true;
             pl->loadFromCheckpoint(cp);
+            g_restoring = false;
             return !g_died;
         };
 
-        if (sim(0)) return 0;
+        if (sim(base)) return done(base);
 
-        int maxTicks = settingFrames() * g_ticksPerFrame;
+        int maxTicks = base + settingInt("buffer-frames", 6) * g_ticksPerFrame;
         int step = std::max(1, g_ticksPerFrame / 2);
-        for (int d = step; d <= maxTicks; d += step) {
-            if (overBudget()) return -1;
-            if (sim(d)) return d;
+        for (int d = base + step; d <= maxTicks; d += step) {
+            if (elapsed() > budget) return done(-1);
+            if (sim(d)) return done(d);
         }
-        return -2;
+        return done(-2);
     }
 
     void handleQueue() {
         auto pl = typeinfo_cast<PlayLayer*>(this);
         if (!pl || !m_player1 || m_player1->m_isDead) {
-            g_delay = 0;
             g_events.clear();
-            g_seen = m_queuedButtons.size();
+            g_curDelay = 0;
             return;
         }
         if (m_queuedButtons.size() < g_seen) g_seen = m_queuedButtons.size();
@@ -120,33 +149,34 @@ class $modify(BufferLayer, GJBaseGameLayer) {
             auto cmd = m_queuedButtons[i];
             bool push = cmd.m_isPush;
             bool p2 = cmd.m_isPlayer2;
+            long long next = g_clock + 1;
 
-            if (!p2) {
-                if (push && g_delay == 0 && g_events.empty()) {
-                    int d = probe(pl);
-                    if (d > 0) {
-                        g_delay = d;
-                        note("corregido +" + std::to_string(d) + " ticks");
-                    } else if (d == 0) {
-                        note("click ok", 0.4f);
-                    } else if (d == -1) {
-                        note("sin tiempo");
-                    } else {
-                        note("sin salida");
-                    }
+            if (!p2 && push) {
+                // click nuevo del jugador 1: decidir cuanto retenerlo
+                int base = static_cast<int>(std::max<long long>(0, g_lastDue - next));
+                int d = probe(pl, base);
+                std::string ms = std::to_string(static_cast<int>(g_lastMs)) + "ms";
+                if (d > base) {
+                    g_curDelay = d;
+                    note("corregido +" + std::to_string(d) + "t (" + ms + ")");
+                } else if (d >= 0) {
+                    g_curDelay = d;
+                    note("click ok (" + ms + ")", 0.4f);
+                } else {
+                    g_curDelay = base;
+                    note(d == -1 ? "sin tiempo (" + ms + ")" : "sin salida (" + ms + ")");
                 }
-                g_userDown = push;
             }
 
-            if (g_delay > 0) {
-                g_events.push_back({g_delay, push, p2});
-                m_queuedButtons.erase(m_queuedButtons.begin() + i);
+            long long due = std::max(g_clock + 1 + g_curDelay, g_lastDue);
+            if (due <= next && g_events.empty()) {
+                i++;                                   // pasa tal cual
             } else {
-                i++;
+                g_events.push_back({due, push, p2});   // retenido
+                g_lastDue = due;
+                m_queuedButtons.erase(m_queuedButtons.begin() + i);
             }
         }
-
-        if (g_delay > 0 && g_events.empty() && !g_userDown) g_delay = 0;
     }
 
     // La cola real de toques no se toca mientras se simula
@@ -157,9 +187,9 @@ class $modify(BufferLayer, GJBaseGameLayer) {
 
     // Aqui se sueltan, tick a tick, los clicks retenidos
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
-        if (!g_sim && !isHalfTick && !g_events.empty()) {
-            for (auto& e : g_events) e.ticks--;
-            while (!g_events.empty() && g_events.front().ticks <= 0) {
+        if (!g_sim && !isHalfTick) {
+            g_clock++;
+            while (!g_events.empty() && g_events.front().due <= g_clock) {
                 auto e = g_events.front();
                 g_events.pop_front();
                 GJBaseGameLayer::handleButton(e.down, 1, !e.p2);

@@ -19,7 +19,7 @@ namespace {
     bool g_died = false;          // la simulacion detecto una muerte
     long long g_clock = 0;        // ticks reales transcurridos
     long long g_lastDue = 0;      // cuando vence el ultimo evento retenido
-    int g_curDelay = 0;           // retraso del click actual (su soltada lo hereda)
+    int g_curDelay = 0;           // retraso vigente (las soltadas sin probar lo heredan)
     size_t g_seen = 0;            // toques de la cola que ya revise
     int g_ticksPerFrame = 4;      // se ajusta con los FPS reales
     double g_lastMs = 0.0;
@@ -88,9 +88,10 @@ class $modify(BufferLayer, GJBaseGameLayer) {
         return typeinfo_cast<PlayLayer*>(this) != nullptr;
     }
 
-    // Devuelve el retraso (en ticks, >= base) con el que sobrevives,
-    // -1 si se acabo el tiempo, -2 si ningun retraso de la ventana te salva
-    int probe(PlayLayer* pl, int base) {
+    // Devuelve el retraso (ticks, >= base) con el que sobrevives,
+    // -1 si se acabo el tiempo, -2 si ningun retraso de la ventana te salva.
+    // push = true prueba un click, push = false prueba una soltada.
+    int probe(PlayLayer* pl, int base, bool push) {
         auto start = std::chrono::steady_clock::now();
         auto elapsed = [&]() {
             return std::chrono::duration<double, std::milli>(
@@ -98,12 +99,24 @@ class $modify(BufferLayer, GJBaseGameLayer) {
         };
         auto done = [&](int r) { g_lastMs = elapsed(); return r; };
         double budget = settingInt("max-ms", 8);
+        bool direct = settingBool("sim-direct", true);
 
-        int horizon = m_player1->m_isDart ? 12 : 30;
+        bool wave = m_player1->m_isDart;
+        int horizon = wave ? 16 : 30;
         auto cp = pl->createCheckpoint();
 
+        // Entrada simulada: directo al jugador, para que el contador de CPS no la cuente
+        auto input = [&](bool down, bool p2) {
+            if (direct && !p2) {
+                if (down) m_player1->pushButton(PlayerButton::Jump);
+                else m_player1->releaseButton(PlayerButton::Jump);
+            } else {
+                GJBaseGameLayer::handleButton(down, 1, !p2);
+            }
+        };
+
         auto sim = [&](int delay) {
-            auto pend = g_events;          // incluye los clicks que ya estaban retenidos
+            auto pend = g_events;          // incluye las entradas que ya estaban retenidas
             long long simClock = g_clock;
             g_sim = true;
             g_died = false;
@@ -112,12 +125,12 @@ class $modify(BufferLayer, GJBaseGameLayer) {
                 while (!pend.empty() && pend.front().due <= simClock) {
                     auto e = pend.front();
                     pend.pop_front();
-                    GJBaseGameLayer::handleButton(e.down, 1, !e.p2);
+                    input(e.down, e.p2);
                 }
-                if (t == delay) GJBaseGameLayer::handleButton(true, 1, true);
+                if (t == delay) input(push, false);
                 GJBaseGameLayer::processCommands(1.f / 240.f, false, true);
             }
-            GJBaseGameLayer::handleButton(false, 1, true);
+            input(!push, false);           // dejar el boton como estaba antes de simular
             g_sim = false;
             g_restoring = true;
             pl->loadFromCheckpoint(cp);
@@ -128,10 +141,14 @@ class $modify(BufferLayer, GJBaseGameLayer) {
         if (sim(base)) return done(base);
 
         int maxTicks = base + settingInt("buffer-frames", 6) * g_ticksPerFrame;
-        int step = std::max(1, g_ticksPerFrame / 2);
+        int step = (wave || !push) ? 1 : std::max(1, g_ticksPerFrame / 2);
         for (int d = base + step; d <= maxTicks; d += step) {
             if (elapsed() > budget) return done(-1);
-            if (sim(d)) return done(d);
+            if (sim(d)) {
+                // margen de seguridad: si un paso despues tambien sobrevives, usar ese
+                if (d + step <= maxTicks && elapsed() <= budget && sim(d + step)) d += step;
+                return done(d);
+            }
         }
         return done(-2);
     }
@@ -145,30 +162,34 @@ class $modify(BufferLayer, GJBaseGameLayer) {
         }
         if (m_queuedButtons.size() < g_seen) g_seen = m_queuedButtons.size();
 
+        // En wave y ship tambien importa cuando sueltas
+        bool releaseMatters = m_player1->m_isDart || m_player1->m_isShip;
+
         for (size_t i = g_seen; i < m_queuedButtons.size();) {
             auto cmd = m_queuedButtons[i];
             bool push = cmd.m_isPush;
             bool p2 = cmd.m_isPlayer2;
             long long next = g_clock + 1;
 
-            if (!p2 && push) {
-                // click nuevo del jugador 1: decidir cuanto retenerlo
+            bool doProbe = !p2 && (push || (releaseMatters && i == 0 && g_events.empty()));
+            if (doProbe) {
                 int base = static_cast<int>(std::max<long long>(0, g_lastDue - next));
-                int d = probe(pl, base);
-                std::string ms = std::to_string(static_cast<int>(g_lastMs)) + "ms";
+                int d = probe(pl, base, push);
+                std::string what = push ? "click" : "release";
+                std::string ms = " (" + std::to_string(static_cast<int>(g_lastMs)) + "ms)";
                 if (d > base) {
                     g_curDelay = d;
-                    note("corregido +" + std::to_string(d) + "t (" + ms + ")");
+                    note(what + " +" + std::to_string(d) + "t" + ms);
                 } else if (d >= 0) {
                     g_curDelay = d;
-                    note("click ok (" + ms + ")", 0.4f);
+                    note(what + " ok" + ms, 0.4f);
                 } else {
                     g_curDelay = base;
-                    note(d == -1 ? "sin tiempo (" + ms + ")" : "sin salida (" + ms + ")");
+                    note(std::string(d == -1 ? "sin tiempo" : "sin salida") + ms);
                 }
             }
 
-            long long due = std::max(g_clock + 1 + g_curDelay, g_lastDue);
+            long long due = std::max(g_clock + 1 + static_cast<long long>(g_curDelay), g_lastDue);
             if (due <= next && g_events.empty()) {
                 i++;                                   // pasa tal cual
             } else {
@@ -185,7 +206,7 @@ class $modify(BufferLayer, GJBaseGameLayer) {
         GJBaseGameLayer::processQueuedButtons(dt, clearQueue);
     }
 
-    // Aqui se sueltan, tick a tick, los clicks retenidos
+    // Aqui se sueltan, tick a tick, las entradas retenidas
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
         if (!g_sim && !isHalfTick) {
             g_clock++;

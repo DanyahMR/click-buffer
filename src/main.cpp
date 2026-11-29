@@ -1,6 +1,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/HardStreak.hpp>
 #include <Geode/ui/Notification.hpp>
 
 using namespace geode::prelude;
@@ -37,6 +38,14 @@ class $modify(ProbePlayLayer, PlayLayer) {
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         if (g_sim) { g_died = true; return; }
         PlayLayer::destroyPlayer(player, object);
+    }
+};
+
+// Durante la simulacion no se dibuja la estela del wave
+class $modify(ProbeHardStreak, HardStreak) {
+    void addPoint(cocos2d::CCPoint point) {
+        if (g_sim) return;
+        HardStreak::addPoint(point);
     }
 };
 
@@ -81,12 +90,17 @@ class $modify(ClickBufferLayer, GJBaseGameLayer) {
         Notification::create("ticks 0-5: " + r, NotificationIcon::None, 1.5f)->show();
     }
 
+    // La cola real de toques no se toca mientras se simula
+    void processQueuedButtons(float dt, bool clearQueue) {
+        if (g_sim) return;
+        GJBaseGameLayer::processQueuedButtons(dt, clearQueue);
+    }
+
     void handleButton(bool down, int button, bool isPlayer1) {
         if (m_fields->injecting || button != 1) {
             GJBaseGameLayer::handleButton(down, button, isPlayer1);
             return;
         }
-        if (down && isPlayer1 && !g_sim) probeClick();
 
         auto& s = stateFor(isPlayer1);
         auto player = playerFor(isPlayer1);
@@ -100,6 +114,9 @@ class $modify(ClickBufferLayer, GJBaseGameLayer) {
     }
 
     void update(float dt) {
+        // Hay un toque en cola que el juego aun no procesa: probar ahora, fuera del bucle de fisica
+        if (!g_sim && !m_queuedButtons.empty()) probeClick();
+
         GJBaseGameLayer::update(dt);
         tickBuffer(true);
         tickBuffer(false);

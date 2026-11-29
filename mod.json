@@ -6,7 +6,7 @@
 	},
 	"id": "akoroy.click-buffer",
 	"name": "Click Buffer",
-	"version": "v1.1.0",
+	"version": "v1.1.1",
 	"developer": "akoroy",
 	"description": "Corrige clicks tempranos simulando el futuro y reteniendo el click hasta el momento en que sobrevives.",
 	"settings": {
@@ -21,6 +21,15 @@
 			"description": "Cuantos frames antes del momento correcto puedes hacer click y que igual cuente.",
 			"default": 6,
 			"min": 1,
+			"max": 30,
+			"control": { "slider": true, "arrows": true }
+		},
+		"max-ms": {
+			"type": "int",
+			"name": "Tiempo maximo (ms)",
+			"description": "Maximo que el mod puede tardar buscando la correccion en cada click.",
+			"default": 8,
+			"min": 2,
 			"max": 30,
 			"control": { "slider": true, "arrows": true }
 		},

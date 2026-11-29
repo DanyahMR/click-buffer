@@ -98,14 +98,13 @@ class $modify(BufferLayer, GJBaseGameLayer) {
                 std::chrono::steady_clock::now() - start).count();
         };
         auto done = [&](int r) { g_lastMs = elapsed(); return r; };
-        double budget = settingInt("max-ms", 8);
+        double budget = settingInt("max-ms", 5);
         bool direct = settingBool("sim-direct", true);
 
-        bool wave = m_player1->m_isDart;
-        int horizon = wave ? 16 : 30;
+        int horizon = m_player1->m_isDart ? 16 : 24;
         auto cp = pl->createCheckpoint();
 
-        // Entrada simulada: directo al jugador, para que el contador de CPS no la cuente
+        // Entrada simulada: directo al jugador
         auto input = [&](bool down, bool p2) {
             if (direct && !p2) {
                 if (down) m_player1->pushButton(PlayerButton::Jump);
@@ -141,7 +140,7 @@ class $modify(BufferLayer, GJBaseGameLayer) {
         if (sim(base)) return done(base);
 
         int maxTicks = base + settingInt("buffer-frames", 6) * g_ticksPerFrame;
-        int step = (wave || !push) ? 1 : std::max(1, g_ticksPerFrame / 2);
+        int step = std::max(1, settingInt("scan-step", 2));
         for (int d = base + step; d <= maxTicks; d += step) {
             if (elapsed() > budget) return done(-1);
             if (sim(d)) {
@@ -162,8 +161,8 @@ class $modify(BufferLayer, GJBaseGameLayer) {
         }
         if (m_queuedButtons.size() < g_seen) g_seen = m_queuedButtons.size();
 
-        // En wave y ship tambien importa cuando sueltas
-        bool releaseMatters = m_player1->m_isDart || m_player1->m_isShip;
+        // Las soltadas solo se simulan en wave
+        bool releaseMatters = settingBool("probe-release", true) && m_player1->m_isDart;
 
         for (size_t i = g_seen; i < m_queuedButtons.size();) {
             auto cmd = m_queuedButtons[i];

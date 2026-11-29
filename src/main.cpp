@@ -14,6 +14,20 @@ using namespace geode::prelude;
 namespace {
     struct DelayedEvent { long long due; bool down; bool p2; };
 
+    struct Cfg {
+        bool enabled = true;
+        bool onlyPractice = false;
+        bool probeRelease = true;
+        bool direct = true;
+        bool debug = false;
+        int frames = 6;
+        int maxMs = 6;
+        int horizon = 30;
+    };
+
+    Cfg g_cfg;
+    int g_cfgAge = 0;
+
     bool g_sim = false;           // simulando: no tocar el estado real
     bool g_restoring = false;     // restaurando el checkpoint tras simular
     bool g_died = false;          // la simulacion detecto una muerte
@@ -44,8 +58,20 @@ namespace {
         return m->hasSetting(key) ? static_cast<int>(m->getSettingValue<int64_t>(key)) : def;
     }
 
+    // Los ajustes se leen cada 30 frames, no en cada click
+    void loadCfg() {
+        g_cfg.enabled = settingBool("enabled", true);
+        g_cfg.onlyPractice = settingBool("only-practice", false);
+        g_cfg.probeRelease = settingBool("probe-release", true);
+        g_cfg.direct = settingBool("sim-direct", true);
+        g_cfg.debug = settingBool("debug-notifications", false);
+        g_cfg.frames = std::clamp(settingInt("buffer-frames", 6), 1, 30);
+        g_cfg.maxMs = std::clamp(settingInt("max-ms", 6), 1, 50);
+        g_cfg.horizon = std::clamp(settingInt("horizon", 30), 6, 80);
+    }
+
     void note(std::string const& text, float seconds = 0.8f) {
-        if (settingBool("debug-notifications", false)) {
+        if (g_cfg.debug) {
             Notification::create(text, NotificationIcon::None, seconds)->show();
         }
     }
@@ -61,6 +87,7 @@ class $modify(BufferPlayLayer, PlayLayer) {
 
     void resetLevel() {
         resetState();
+        loadCfg();
         PlayLayer::resetLevel();
     }
 };
@@ -83,8 +110,8 @@ class $modify(BufferHardStreak, HardStreak) {
 
 class $modify(BufferLayer, GJBaseGameLayer) {
     bool allowed() {
-        if (!settingBool("enabled", true) || m_isEditor || m_isPlatformer) return false;
-        if (settingBool("only-practice", false) && !m_isPracticeMode) return false;
+        if (!g_cfg.enabled || m_isEditor || m_isPlatformer) return false;
+        if (g_cfg.onlyPractice && !m_isPracticeMode) return false;
         return typeinfo_cast<PlayLayer*>(this) != nullptr;
     }
 
@@ -98,10 +125,11 @@ class $modify(BufferLayer, GJBaseGameLayer) {
                 std::chrono::steady_clock::now() - start).count();
         };
         auto done = [&](int r) { g_lastMs = elapsed(); return r; };
-        double budget = settingInt("max-ms", 5);
-        bool direct = settingBool("sim-direct", true);
+        double budget = g_cfg.maxMs;
+        bool direct = g_cfg.direct;
 
-        int horizon = m_player1->m_isDart ? 16 : 24;
+        bool wave = m_player1->m_isDart;
+        int horizon = wave ? std::min(g_cfg.horizon, 16) : g_cfg.horizon;
         auto cp = pl->createCheckpoint();
 
         // Entrada simulada: directo al jugador
@@ -139,15 +167,21 @@ class $modify(BufferLayer, GJBaseGameLayer) {
 
         if (sim(base)) return done(base);
 
-        int maxTicks = base + settingInt("buffer-frames", 6) * g_ticksPerFrame;
-        int step = std::max(1, settingInt("scan-step", 2));
+        int maxTicks = base + g_cfg.frames * g_ticksPerFrame;
+        int step = wave ? 1 : 2;           // busqueda gruesa; luego se afina
         for (int d = base + step; d <= maxTicks; d += step) {
             if (elapsed() > budget) return done(-1);
-            if (sim(d)) {
-                // margen de seguridad: si un paso despues tambien sobrevives, usar ese
-                if (d + step <= maxTicks && elapsed() <= budget && sim(d + step)) d += step;
-                return done(d);
-            }
+            if (!sim(d)) continue;
+
+            // El primer tick seguro puede ser el anterior
+            int e = d;
+            if (step > 1 && d - 1 > base && elapsed() <= budget && sim(d - 1)) e = d - 1;
+
+            // Margen de un tick: si el siguiente tambien sobrevive, usarlo
+            int m = e + 1;
+            bool ok = (m == d) ? true
+                : (m <= maxTicks && elapsed() <= budget && sim(m));
+            return done(ok ? m : e);
         }
         return done(-2);
     }
@@ -162,7 +196,7 @@ class $modify(BufferLayer, GJBaseGameLayer) {
         if (m_queuedButtons.size() < g_seen) g_seen = m_queuedButtons.size();
 
         // Las soltadas solo se simulan en wave
-        bool releaseMatters = settingBool("probe-release", true) && m_player1->m_isDart;
+        bool releaseMatters = g_cfg.probeRelease && m_player1->m_isDart;
 
         for (size_t i = g_seen; i < m_queuedButtons.size();) {
             auto cmd = m_queuedButtons[i];
@@ -174,18 +208,14 @@ class $modify(BufferLayer, GJBaseGameLayer) {
             if (doProbe) {
                 int base = static_cast<int>(std::max<long long>(0, g_lastDue - next));
                 int d = probe(pl, base, push);
-                std::string what = push ? "click" : "release";
-                std::string ms = " (" + std::to_string(static_cast<int>(g_lastMs)) + "ms)";
-                if (d > base) {
-                    g_curDelay = d;
-                    note(what + " +" + std::to_string(d) + "t" + ms);
-                } else if (d >= 0) {
-                    g_curDelay = d;
-                    note(what + " ok" + ms, 0.4f);
-                } else {
-                    g_curDelay = base;
-                    note(std::string(d == -1 ? "sin tiempo" : "sin salida") + ms);
+                if (g_cfg.debug) {
+                    std::string what = push ? "click" : "release";
+                    std::string ms = " (" + std::to_string(static_cast<int>(g_lastMs)) + "ms)";
+                    if (d > base) note(what + " +" + std::to_string(d) + "t" + ms);
+                    else if (d >= 0) note(what + " ok" + ms, 0.4f);
+                    else note(std::string(d == -1 ? "sin tiempo" : "sin salida") + ms);
                 }
+                g_curDelay = d >= 0 ? d : base;
             }
 
             long long due = std::max(g_clock + 1 + static_cast<long long>(g_curDelay), g_lastDue);
@@ -220,6 +250,7 @@ class $modify(BufferLayer, GJBaseGameLayer) {
 
     void update(float dt) {
         if (!g_sim) {
+            if (g_cfgAge-- <= 0) { loadCfg(); g_cfgAge = 30; }
             g_ticksPerFrame = std::clamp(static_cast<int>(std::lround(dt * 240.f)), 1, 12);
             if (allowed()) handleQueue();
         }

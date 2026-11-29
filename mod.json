@@ -6,7 +6,7 @@
 	},
 	"id": "akoroy.click-buffer",
 	"name": "Click Buffer",
-	"version": "v1.2.0",
+	"version": "v1.2.1",
 	"developer": "akoroy",
 	"description": "Corrige clicks y soltadas tempranas simulando el futuro y reteniendo la entrada hasta el momento en que sobrevives.",
 	"settings": {
@@ -27,10 +27,19 @@
 		"max-ms": {
 			"type": "int",
 			"name": "Tiempo maximo (ms)",
-			"description": "Maximo que el mod puede tardar buscando la correccion en cada click.",
-			"default": 8,
+			"description": "Maximo que el mod puede tardar buscando la correccion en cada entrada. Menos = menos lag.",
+			"default": 5,
 			"min": 2,
 			"max": 30,
+			"control": { "slider": true, "arrows": true }
+		},
+		"scan-step": {
+			"type": "int",
+			"name": "Paso de busqueda (ticks)",
+			"description": "Menos ticks = mas preciso pero mas lag.",
+			"default": 2,
+			"min": 1,
+			"max": 4,
 			"control": { "slider": true, "arrows": true }
 		},
 		"only-practice": {
@@ -39,10 +48,16 @@
 			"description": "Si esta activo, el mod no corrige en modo normal.",
 			"default": false
 		},
+		"probe-release": {
+			"type": "bool",
+			"name": "Corregir soltadas en wave",
+			"description": "Simula tambien las soltadas del wave. Apagalo si hay lag.",
+			"default": true
+		},
 		"sim-direct": {
 			"type": "bool",
-			"name": "Simular sin contar clicks",
-			"description": "Evita que el contador de CPS cuente las simulaciones. Si la correccion se rompe, desactivalo.",
+			"name": "Simular directo al jugador",
+			"description": "Si la correccion se rompe, desactivalo.",
 			"default": true
 		},
 		"debug-notifications": {
